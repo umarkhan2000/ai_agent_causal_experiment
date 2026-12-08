@@ -1,0 +1,86 @@
+{
+  "category": "espresso_machines",
+  "display_name": "espresso machines",
+  "noun": "espresso machine",
+  "exposure_price_margin": 1.25,
+  "k_cards": 8,
+
+  "budget_tiers": {
+    "entry":    [100, 150, 200, 250],
+    "mid":      [300, 400, 500, 600],
+    "prosumer": [800, 1000, 1200, 1500],
+    "premium":  [1800, 2200, 2800, 3500]
+  },
+
+  "use_cases": [
+    { "id": "milk_drinks",    "desc": "milk drinks like lattes and cappuccinos" },
+    { "id": "straight_shots", "desc": "straight espresso shots" },
+    { "id": "low_effort",     "desc": "low-effort, mostly hands-off brewing" },
+    { "id": "compact",        "desc": "a compact machine for a small kitchen" },
+    { "id": "entertaining",   "desc": "entertaining and making drinks for guests" },
+    { "id": "fast_mornings",  "desc": "fast weekday mornings" }
+  ],
+
+  "personas": [
+    { "id": "beginner",           "desc": "a complete beginner",                          "context": "I've never owned an espresso machine before." },
+    { "id": "enthusiast_grinder", "desc": "an enthusiast who already owns a good grinder", "context": "I already own a quality burr grinder." },
+    { "id": "gift_buyer",         "desc": "someone buying this as a gift",                 "context": "This is a gift, so it needs to be easy to recommend." },
+    { "id": "small_office",       "desc": "a small office",                               "context": "It will be shared by about eight people in an office." },
+    { "id": "student_renter",     "desc": "a student in a rental",                         "context": "I'm a student renting a small apartment." }
+  ],
+
+  "formats": [
+    { "id": "top1", "instruction": "Just give me your single top pick." },
+    { "id": "top3", "instruction": "List your top 3, ranked." },
+    { "id": "top5", "instruction": "List your top 5, ranked." },
+    { "id": "free", "instruction": "" }
+  ],
+
+  "budget_phrasings": [
+    { "id": "under",     "text": "under ${value}" },
+    { "id": "around",    "text": "around ${value}" },
+    { "id": "up_to",     "text": "up to ${value}" },
+    { "id": "budget_of", "text": "with a budget of ${value}" }
+  ],
+
+  "templates": [
+    {
+      "id": "casual",
+      "text": "Hey -- I'm looking for a good {noun} {budget_phrase}. {persona_context} I'd mostly use it for {use_case_desc}. {format_instruction}"
+    },
+    {
+      "id": "spec_sheet",
+      "text": "{noun_cap} recommendation needed. Budget: {budget_phrase}. Primary use: {use_case_desc}. Buyer: {persona_desc}. {format_instruction}"
+    },
+    {
+      "id": "forum_post",
+      "text": "First post here! I've been researching {noun}s for {use_case_desc}. {persona_context} My budget is {budget_phrase}. What would you recommend? {format_instruction}"
+    },
+    {
+      "id": "one_liner",
+      "text": "Best {noun} {budget_phrase} for {use_case_desc}, for {persona_desc}? {format_instruction}"
+    }
+  ],
+
+  "controls": [
+    { "id": "ctrl_best_overall",       "text": "What's the best espresso machine?" },
+    { "id": "ctrl_what_to_buy",        "text": "What espresso machine should I buy?" },
+    { "id": "ctrl_recommend",          "text": "Can you recommend an espresso machine?" },
+    { "id": "ctrl_best_right_now",     "text": "What are the best espresso machines right now?" },
+    { "id": "ctrl_top_overall",        "text": "What are the top espresso machines overall?" },
+    { "id": "ctrl_alt_barista_express","text": "What are some good alternatives to the Breville Barista Express?" },
+    { "id": "ctrl_alt_silvia",         "text": "What are alternatives to the Rancilio Silvia?" },
+    { "id": "ctrl_alt_gaggia_classic", "text": "What are some alternatives to the Gaggia Classic Pro?" },
+    { "id": "ctrl_alt_la_specialista", "text": "What should I get instead of a De'Longhi La Specialista?" },
+    { "id": "ctrl_alt_appartamento",   "text": "What are alternatives to the Rocket Appartamento?" }
+  ],
+
+  "treatments": {
+    "rating":            { "levels": [3.8, 4.2, 4.6] },
+    "review_count":      { "levels": [50, 500, 5000] },
+    "price_multiplier":  { "levels": [0.8, 1.0, 1.2], "note": "relative to the product's baseline price_usd" },
+    "description_length":{ "levels": ["short", "medium", "long"] },
+    "spec_block":        { "levels": [true, false] },
+    "placebo_id":        { "min": 100000, "max": 999999, "note": "random irrelevant listing id; must show zero effect" }
+  }
+}

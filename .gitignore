@@ -1,0 +1,28 @@
+# Database (full raw DB is large ~72MB; the slim public dataset is tracked)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+!data/espresso_public.db
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Tooling / agent scratch
+.claude/
+.agents/
+
+# Build / scratch artifacts
+report/_build/
+report/*.png
+report/_*.py
+
+# OS
+.DS_Store
+Thumbs.db

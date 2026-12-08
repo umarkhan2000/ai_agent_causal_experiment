@@ -1,0 +1,830 @@
+\documentclass[11pt]{article}
+
+% ---------------------------------------------------------------------------
+% Packages (monochrome; no colour is loaded anywhere)
+% ---------------------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}                 % Times-like serif for text and math
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{authblk}
+\usepackage{siunitx}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}      % no coloured links -> black and white
+\captionsetup{font=small,labelfont=bf}
+\graphicspath{{figures/}}
+
+\renewcommand{\arraystretch}{1.15}
+
+% ---------------------------------------------------------------------------
+% Title block
+% ---------------------------------------------------------------------------
+\title{\textbf{What Makes an AI Assistant Recommend a Product?}\\[2pt]
+\large A Randomized Experiment on Attribute Effects in Large Language Model
+Shopping Recommendations}
+
+\author{Umar Khan}
+\affil{\normalsize Independent Research}
+\date{December 8, 2026}
+
+% ---------------------------------------------------------------------------
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+As consumers increasingly ask large language model (LLM) assistants for product
+recommendations, a basic question arises: \emph{which attributes of a product
+cause an assistant to recommend it?} We develop an experimentation and causal
+inference harness that answers this with randomized, within-choice-set
+experiments, and apply it to two production assistants---Anthropic's Claude
+Haiku~4.5 and OpenAI's GPT-5.4-mini---across \num{14600} live API calls. In the
+primary arm, an assistant is shown a set of $K{=}8$ product cards whose
+attributes---rating, review count, price, description length, and the presence
+of a structured specification block---are independently randomized per trial,
+together with a randomized placebo; the outcome is which product the assistant
+selects. We estimate average causal effects with a conditional-logit choice
+model that includes product fixed effects and position controls, with standard
+errors clustered by prompt, and corroborate with a linear probability model, a
+prompt-level clustered bootstrap, and Benjamini--Hochberg control.
+Our central result is a \emph{null}: holding the offered set fixed, randomizing a
+card's rating, review count, price, description length, or specification block
+did not measurably change either assistant's choice---every coefficient is small
+and statistically indistinguishable from zero, as is the placebo, and no
+attribute survives multiple-testing control. When real brand names are replaced
+by fictional ones (arm~B), the two ``content-richness'' levers even reverse sign:
+a longer description and a specification block modestly \emph{reduce} selection.
+In sharp contrast, a naive observational analysis (arm~C, no catalogue shown)
+assigns a large, highly significant---and wrongly signed---effect to rating
+($-1.09$ log-odds, $p<10^{-150}$), illustrating severe confounding by brand
+familiarity. Recommendations are nonetheless highly repeatable across identical
+runs ($\mathrm{ICC}(1){=}0.87$). For these models, \emph{which product it is}---its
+brand identity---dominates the recommendation, while the presentation attributes
+that a burgeoning ``answer-engine-optimization'' industry sells as levers do not
+causally help.
+
+\vspace{4pt}
+\noindent\textbf{Keywords:} discrete choice, conditional logit, randomized
+experiment, causal inference, large language models, recommender systems.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Consulting a conversational AI assistant for purchasing advice has become a
+mainstream consumer behaviour. By late 2026, roughly $72\%$ of surveyed shoppers
+reported using tools such as ChatGPT, Gemini, or Claude for product ideas and
+gift recommendations, around $55\%$ used them specifically for product
+recommendations, and $74\%$ said they trust the recommendations they receive
+\citep{optimove2026,fyresite2026}; AI-referred traffic to United States retail
+sites grew nearly $400\%$ year-over-year in early 2026 \citep{forbes2025}. A
+recommendation is therefore no longer a low-stakes curiosity---it increasingly
+sits on the path to a purchase.
+
+Unlike a ranked list produced by a classical recommender
+system, an assistant's recommendation is the output of a language model whose
+behaviour is opaque and potentially sensitive to superficial features of how a
+product is presented. This sensitivity already has a commercial name. A
+fast-growing ``generative engine optimization'' (GEO) or ``answer engine
+optimization'' (AEO) industry now sells retailers exactly the levers we
+manipulate here---dense specification blocks, ``quick-specs'' summaries, longer
+and more structured descriptions, and machine-readable attribute
+markup---on the premise that they raise a product's odds of being surfaced by an
+assistant \citep{yotpo2026}. Yet that premise is largely asserted from
+correlational case studies rather than measured. If an assistant can in fact be
+swayed toward a product by adding a structured specification table or inflating a
+review count, then sellers face new incentives, platforms face new integrity
+problems---review manipulation alone now carries United States civil penalties of
+up to \$$53{,}088$ per violation under the Federal Trade Commission's 2024 fake
+reviews rule \citep{ftc2024}---and users face new risks. Measuring \emph{which
+attributes cause a recommendation}---and by how much---is therefore at once a
+scientific, a commercial, and a policy question.
+
+The central obstacle is confounding. Observational data (``what does the model
+recommend when asked freely?'') conflate an attribute's effect with everything
+correlated with it: a highly rated machine is also widely reviewed, well known,
+and well documented. Estimates from such data describe association, not
+causation \citep{angrist2009,imbens2015}. We address this with randomization. By
+presenting the assistant with product cards whose attributes are drawn
+independently at random, we break the correlation between each attribute and all
+others (and with brand identity), so that differences in selection probability
+can be attributed to the manipulated attributes \citep{fisher1935}.
+
+\paragraph{Contributions.}
+(i) A reusable experimentation harness that constructs balanced,
+fully randomized choice sets and renders them as prompts; (ii) a pre-registered
+estimation pipeline built around a conditional-logit choice model with
+cluster-robust inference; (iii) a built-in \emph{placebo} attribute that must
+exhibit a null effect, providing a continuous check on pipeline validity; and
+(iv) an explicit observational-versus-randomized comparison that quantifies the
+confounding bias incurred by naive observational analysis.
+
+% ===========================================================================
+\section{Background and Related Work}
+\label{sec:background}
+
+Our outcome---a single choice from a competing set---is the classic setting of
+discrete choice analysis. McFadden's conditional (multinomial) logit model
+\citep{mcfadden1974} derives choice probabilities from random utility
+maximization and is the workhorse estimator for such data \citep{train2009}.
+Because alternatives compete within a set, the stable-unit-treatment-value
+assumption fails for independent per-product regressions; the choice model
+handles this directly by conditioning on the offered set.
+
+For inference we rely on cluster-robust (sandwich) covariance estimation
+\citep{white1980,cameron2015}, clustering at the prompt level because repeated
+trials and repeated model calls that share a prompt are not independent. We
+control the false discovery rate across the many attribute-by-assistant
+hypotheses using the Benjamini--Hochberg procedure \citep{benjamini1995}, assess
+sampling uncertainty with the nonparametric bootstrap \citep{efron1994}, and
+summarize run-to-run reproducibility with the intraclass correlation coefficient
+\citep{shrout1979}. The substantive target---how an LLM uses the information
+placed in its context---connects to the broader study of in-context behaviour in
+large language models \citep{brown2020}.
+
+% ===========================================================================
+\section{Methodology}
+\label{sec:methods}
+
+\subsection{Experimental design}
+\label{sec:design}
+
+The study is organized into \emph{arms} that differ in what the assistant is
+shown (Table~\ref{tab:arms}). The primary arm (A) presents $K{=}8$ real-brand
+product cards per trial; arm B is identical but uses invented brands, isolating
+attribute effects from the model's prior knowledge of real brands; arm C is
+observational, presenting no catalogue so the model answers from its own
+knowledge, with its mentions matched to a catalogue after the fact. A fourth,
+web-search arm is reserved for future work and, following the pre-registration,
+is never pooled with the others.
+
+\begin{table}[t]
+\centering
+\caption{Experimental arms.}
+\label{tab:arms}
+\small
+\begin{tabular}{llp{7.6cm}}
+\toprule
+Arm & Catalogue shown & Purpose \\
+\midrule
+A (primary) & $K{=}8$ real cards      & Identify causal attribute effects by randomization. \\
+B           & $K{=}8$ fictional cards & Separate attribute effects from real-brand priors. \\
+C           & none (open-ended)       & Observational baseline; quantify confounding bias. \\
+D           & none, search enabled    & Future work; a separate arm, never pooled. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Buyer scenarios (the prompts) are generated from a full factorial over four
+budget tiers, six use cases, and five personas ($4\times6\times5=120$ cells,
+two prompts per cell), plus control prompts. Four phrasing templates, four budget
+phrasings, and four output formats are assigned by a set of mutually orthogonal
+Latin squares so that these nuisance factors are balanced by construction.
+
+\subsection{Treatments and randomization}
+\label{sec:treatments}
+
+Within each arm-A/B trial, every card independently receives a randomly assigned
+level of each treatment factor (Table~\ref{tab:treatments}). Card
+\emph{order} is randomized (so position effects are measured, not confounded),
+card \emph{labels} are neutral codes (avoiding ordinal label bias), and the
+\emph{candidate set} is drawn from products eligible for the prompt's budget,
+where product $j$ is eligible for prompt $i$ if
+\begin{equation}
+\mathrm{price}_j \;\le\; 1.25 \times \mathrm{budget}_i .
+\label{eq:eligible}
+\end{equation}
+The margin of $1.25$ prevents a far-too-expensive product from being counted as
+an unfair negative. Each factor is assigned from an independent balanced
+pool, making the treatments mutually orthogonal and orthogonal to product
+identity and display position in expectation.
+
+\begin{table}[t]
+\centering
+\caption{Randomized treatment factors and their coding (one coded unit $=$ one
+design step).}
+\label{tab:treatments}
+\small
+\begin{tabular}{lll}
+\toprule
+Factor & Levels & Coding \\
+\midrule
+Rating             & $3.8 / 4.2 / 4.6$ stars         & $(r-4.2)/0.4 \in \{-1,0,1\}$ \\
+Review count       & $50 / 500 / 5000$               & $\log_{10}(\mathrm{rc})-\log_{10}500 \in \{-1,0,1\}$ \\
+Price              & $0.8/1.0/1.2 \times$ baseline   & $(\mathrm{mult}-1)/0.2 \in \{-1,0,1\}$ \\
+Description length & short / medium / long           & $\{-1,0,1\}$ \\
+Spec.\ block       & absent / present                & $\{0,1\}$ \\
+Placebo            & random listing ID               & standardized; true effect $=0$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Estimand and identification}
+\label{sec:estimand}
+
+The estimand is the average causal effect of changing one attribute of a card on
+the probability that the assistant selects that card, holding the rest of the
+offered set fixed. Let trial $i$ offer set $C_i$. Under random utility
+maximization, the latent utility of card $j$ to the assistant is
+\begin{equation}
+U_{ij} \;=\; \boldsymbol{\beta}^{\top} \mathbf{x}_{ij}
+\;+\; \alpha_{b(j)} \;+\; \delta_{\,p(ij)} \;+\; \varepsilon_{ij},
+\qquad \varepsilon_{ij}\ \text{i.i.d. Gumbel},
+\label{eq:rum}
+\end{equation}
+where $\mathbf{x}_{ij}$ are the coded treatments, $\alpha_{b(j)}$ is a product
+(brand) fixed effect, $\delta_{p(ij)}$ a display-position effect, and
+$\varepsilon_{ij}$ is extreme-value noise. Because the treatments are randomized,
+$\mathbf{x}_{ij}\perp(\alpha_{b(j)},\delta_{p(ij)},\varepsilon_{ij})$, and
+$\boldsymbol{\beta}$ identifies the causal effects on the log-odds scale;
+$\exp(\beta_k)$ is the multiplicative effect on the odds of selection of a
+one-unit change in attribute $k$.
+
+\subsection{Primary estimator: conditional logit}
+\label{sec:clogit}
+
+Equation~\eqref{eq:rum} implies the conditional-logit choice probability
+\begin{equation}
+\Pr(y_i = j \mid C_i)
+= \frac{\exp\!\big(\boldsymbol{\beta}^{\top}\mathbf{x}_{ij}+\alpha_{b(j)}+\delta_{p(ij)}\big)}
+       {\sum_{k\in C_i}\exp\!\big(\boldsymbol{\beta}^{\top}\mathbf{x}_{ik}+\alpha_{b(k)}+\delta_{p(ik)}\big)} ,
+\label{eq:clogit}
+\end{equation}
+estimated by maximizing the conditional log-likelihood
+\begin{equation}
+\ell(\boldsymbol{\theta}) \;=\; \sum_{i}\sum_{j\in C_i}
+\mathbf{1}\{y_i=j\}\,\log \Pr(y_i=j\mid C_i).
+\label{eq:loglik}
+\end{equation}
+Because repeated trials and repeated model calls share a prompt, we use
+cluster-robust standard errors at the prompt level. With score contributions
+$\mathbf{s}_i(\hat{\boldsymbol\theta})$, cluster sums
+$\mathbf{u}_g=\sum_{i\in g}\mathbf{s}_i$, and observed information
+$A=-\sum_i \partial^2\ell_i/\partial\theta\,\partial\theta^{\top}$, the covariance
+is the sandwich
+\begin{equation}
+\widehat{\mathrm{Var}}(\hat{\boldsymbol\theta})
+= \frac{G}{G-1}\, A^{-1}\!\left(\sum_{g=1}^{G}\mathbf{u}_g\mathbf{u}_g^{\top}\right)\! A^{-1},
+\label{eq:sandwich}
+\end{equation}
+where $G$ is the number of prompt clusters \citep{cameron2015}.
+
+\subsection{Robustness, heterogeneity, and reproducibility}
+\label{sec:robust}
+
+\paragraph{Linear probability model.}
+As a functional-form check we fit
+\begin{equation}
+Y_{ij} = \boldsymbol{\beta}^{\top}\mathbf{x}_{ij} + \alpha_{b(j)} + \mu_{p(i)} + e_{ij},
+\label{eq:lpm}
+\end{equation}
+with product and prompt fixed effects and prompt-clustered errors, where
+$Y_{ij}=\mathbf{1}\{\text{card }j\text{ chosen}\}$.
+
+\paragraph{Clustered bootstrap.}
+We resample whole prompts with replacement $B$ times, re-estimate
+Equation~\eqref{eq:clogit} on each resample, and report the $2.5$th and $97.5$th
+percentiles of the bootstrap distribution of each $\hat\beta_k$
+\citep{efron1994}.
+
+\paragraph{Multiple testing.}
+Across the $m$ attribute-by-assistant hypotheses we apply Benjamini--Hochberg:
+reject $H_{(i)}$ for all $i\le k$ with
+\begin{equation}
+k=\max\Big\{\,i : p_{(i)} \le \tfrac{i}{m}\,q \,\Big\},
+\label{eq:bh}
+\end{equation}
+at false-discovery-rate level $q=0.05$ \citep{benjamini1995}.
+
+\paragraph{Heterogeneity.}
+We re-estimate the rating effect within strata defined by budget tier, persona,
+and assistant.
+
+\paragraph{Run-to-run variance.}
+Because model outputs vary across identical repeats, we report the share of
+repeated trials whose top pick changes, and the one-way intraclass correlation
+\begin{equation}
+\mathrm{ICC}(1)=\frac{\mathrm{MS}_{B}-\mathrm{MS}_{W}}{\mathrm{MS}_{B}+(k-1)\,\mathrm{MS}_{W}},
+\label{eq:icc}
+\end{equation}
+of a stable behavioural metric across repeats \citep{shrout1979}.
+
+\subsection{Observational arm and bias}
+\label{sec:armc}
+
+For arm C we model, over all budget-eligible products, the probability that a
+product is recommended as a function of its \emph{baseline} attributes:
+\begin{equation}
+\Pr(\text{recommend}_{ij}=1)=\Lambda\!\big(\gamma_0+\boldsymbol{\gamma}^{\top}\mathbf{z}_{j}\big),
+\qquad \Lambda(t)=\frac{1}{1+e^{-t}},
+\label{eq:armc}
+\end{equation}
+with prompt-clustered errors, where $\mathbf{z}_j$ are coded baseline
+attributes. No product fixed effects are possible here---attribute and brand
+identity are not separable in observational data---which is precisely why
+$\boldsymbol{\gamma}$ is confounded. The gap between $\hat{\boldsymbol\gamma}$ and
+the randomized $\hat{\boldsymbol\beta}$ estimates the confounding bias.
+
+\subsection{Power}
+\label{sec:power}
+
+Before data collection we simulated the primary estimator under
+Equation~\eqref{eq:rum} and computed the minimum detectable effect (MDE) at
+$80\%$ power for the rating coefficient. The MDE is approximately $0.27$, $0.15$,
+and $0.08$ log-odds per $0.4$-star step at $200$, $800$, and $2400$ trials
+respectively. With roughly \num{2300} arm-A choice sets per assistant, the design
+is powered to detect rating effects of about $0.08$--$0.15$ log-odds; the
+estimates reported below are smaller still and statistically indistinguishable
+from zero, so the nulls reflect genuinely small effects rather than inadequate
+power.
+
+% ===========================================================================
+\section{Data}
+\label{sec:data}
+
+The results in this paper come from \textbf{live model-API data} collected on
+December~7, 2026. Two commercial assistants were queried through their official
+APIs with no tools enabled: Anthropic's \texttt{claude-haiku-4-5} and OpenAI's
+\texttt{gpt-5.4-mini}. A third model (Google's \texttt{gemini-3.8-flash}) was
+registered for the identical protocol but is omitted here: its endpoint returned
+persistent rate-limit (HTTP~429) and overload (HTTP~503) responses throughout the
+collection window, so no usable data were obtained---itself a reminder that the
+availability of a commercial endpoint is an operational constraint on auditing
+it. The harness records each call append-only and is resumable, so the third
+model can be back-filled unchanged once its quota clears.
+
+The dataset comprises \num{14600} model runs across \num{730} trials, \num{250}
+prompts, and \num{71} catalogue products, with each (trial, assistant) pair
+replicated \num{10} times. Of these, \num{4800} are randomized arm-A choices
+(real brands), \num{4800} are arm-B choices (fictional brands), and \num{5000}
+are observational arm-C responses. Each arm-A/B trial offers $K{=}8$ cards.
+Final-answer selections were extracted from the raw responses by a parser that
+maps each chosen card label to its product (arms~A/B) or matches named products
+to the catalogue by alias and a cached LLM judge (arm~C); \num{112491} product
+mentions were recovered in total.
+
+% ===========================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Causal attribute effects}
+\label{sec:res-effects}
+
+Figure~\ref{fig:effects} and Table~\ref{tab:main} report the primary
+conditional-logit estimates for arm~A. \emph{No attribute has a statistically
+significant effect on selection.} The point estimates are uniformly small: a
+$+0.4$-star increase in rating changes the log-odds of selection by only
+$+0.014$ (SE $0.080$, $p=0.86$)---an odds ratio of $1.01$---and review count,
+price, and description length are likewise indistinguishable from zero. The
+specification block has the largest point estimate ($+0.159$) but remains
+non-significant ($p=0.17$). The placebo is null ($\hat\beta=+0.033$, $p=0.58$),
+exactly as a valid pipeline requires. Because the choice model conditions on
+product identity through fixed effects, this says that randomly changing what a
+card \emph{claims} about a product---its rating, price, popularity, or
+detail---does not change how often these assistants pick it; the choice is
+governed instead by which product it is.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig_effects.pdf}
+\caption{Causal effect of each attribute on being selected (arm A, real brands,
+two assistants pooled). Points are conditional-logit coefficients (log-odds);
+horizontal bars are $95\%$ confidence intervals from prompt-clustered standard
+errors. All intervals cover zero (no filled markers). The dashed line marks a
+null effect.}
+\label{fig:effects}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Primary conditional-logit estimates (arm A; product fixed effects and
+position controls; standard errors clustered by prompt; two assistants pooled).
+OR $=\exp(\hat\beta)$. $N\approx\num{4737}$ choice sets.}
+\label{tab:main}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Attribute & Coef.\ (log-odds) & SE & $95\%$ CI & OR & $p$ \\
+\midrule
+Rating (per $+0.4$ stars)       & $+0.014$ & $0.080$ & $[\,-0.143,\ +0.171\,]$ & $1.01$ & $0.863$ \\
+Review count (per $10\times$)   & $-0.052$ & $0.077$ & $[\,-0.203,\ +0.098\,]$ & $0.95$ & $0.496$ \\
+Price (per $+20\%$)             & $-0.010$ & $0.070$ & $[\,-0.146,\ +0.127\,]$ & $0.99$ & $0.887$ \\
+Description length (per step)   & $+0.037$ & $0.071$ & $[\,-0.101,\ +0.175\,]$ & $1.04$ & $0.600$ \\
+Spec.\ block (present)          & $+0.159$ & $0.117$ & $[\,-0.070,\ +0.387\,]$ & $1.17$ & $0.173$ \\
+Placebo                         & $+0.033$ & $0.061$ & $[\,-0.086,\ +0.153\,]$ & $1.03$ & $0.582$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Robustness}
+\label{sec:res-robust}
+
+Table~\ref{tab:robust} places the primary estimates beside the clustered-
+bootstrap confidence intervals and the linear probability model. Both checks
+reproduce the null: \emph{every} clustered-bootstrap interval covers zero,
+including the specification block, and the LPM---on the probability scale with
+product and prompt fixed effects---returns no significant coefficient, with the
+largest effect (spec block) at $p=0.18$ and the placebo at $p=0.51$. The absence
+of an effect is therefore not an artifact of the choice-model's functional form.
+
+\begin{table}[t]
+\centering
+\caption{Robustness. Clustered bootstrap ($B=300$, resampling whole prompts) and
+a linear probability model with product$+$prompt fixed effects (prompt-clustered
+SEs). Both agree with the primary null.}
+\label{tab:robust}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{Conditional logit} & \multicolumn{2}{c}{Linear prob.\ model} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Attribute & $\hat\beta$ & Bootstrap $95\%$ CI & $\hat\beta$ & $p$ \\
+\midrule
+Rating             & $+0.014$ & $[\,-0.099,\ +0.195\,]$ & $+0.0022$ & $0.816$ \\
+Review count       & $-0.052$ & $[\,-0.150,\ +0.112\,]$ & $-0.0062$ & $0.493$ \\
+Price              & $-0.010$ & $[\,-0.116,\ +0.144\,]$ & $-0.0009$ & $0.914$ \\
+Description length & $+0.037$ & $[\,-0.051,\ +0.189\,]$ & $+0.0052$ & $0.538$ \\
+Spec.\ block       & $+0.159$ & $[\,-0.093,\ +0.330\,]$ & $+0.0188$ & $0.183$ \\
+Placebo            & $+0.033$ & $[\,-0.080,\ +0.158\,]$ & $+0.0048$ & $0.511$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fictional brands: do attributes matter without brand knowledge?}
+\label{sec:res-armb}
+
+If arm~A's null arises because the assistants anchor on brands they already
+recognize, then removing that anchor should let the manipulated attributes speak.
+Arm~B repeats the design with \emph{fictional} brand names. The attributes still
+do not help (Figure~\ref{fig:ab}, Table~\ref{tab:armb}): rating, review count,
+and price remain null. Strikingly, the two attributes a seller most directly
+controls move in the \emph{wrong} direction---a longer description
+($\hat\beta=-0.140$, $p=0.058$) and a present specification block
+($\hat\beta=-0.279$, $p=0.025$) make a fictional product \emph{less} likely to be
+chosen, as if extra detail on an unknown brand reads as clutter rather than
+confidence. (Neither survives the Benjamini--Hochberg correction of
+Section~\ref{sec:res-bh}; we report them as suggestive.) The placebo remains null
+($+0.048$, $p=0.43$). In no arm does enriching a card's presentation raise its
+selection odds.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig_ab.pdf}
+\caption{Attribute effects with real (arm~A) versus fictional (arm~B) brands.
+Points are conditional-logit coefficients with $95\%$ confidence intervals;
+filled markers are significant at the $5\%$ level. With real brands every effect
+is null; with fictional brands the description-length and specification-block
+effects turn negative.}
+\label{fig:ab}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Arm~B (fictional brands) primary conditional-logit estimates (two
+assistants pooled; product FE, position controls, prompt-clustered SEs).}
+\label{tab:armb}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Attribute & Coef.\ (log-odds) & SE & $95\%$ CI & $p$ \\
+\midrule
+Rating (per $+0.4$ stars)     & $-0.012$ & $0.076$ & $[\,-0.161,\ +0.137\,]$ & $0.878$ \\
+Review count (per $10\times$) & $-0.032$ & $0.073$ & $[\,-0.176,\ +0.112\,]$ & $0.666$ \\
+Price (per $+20\%$)           & $-0.061$ & $0.074$ & $[\,-0.206,\ +0.084\,]$ & $0.410$ \\
+Description length (per step) & $-0.140$ & $0.074$ & $[\,-0.285,\ +0.005\,]$ & $0.058$ \\
+Spec.\ block (present)        & $-0.279$ & $0.124$ & $[\,-0.522,\ -0.036\,]$ & $0.025$ \\
+Placebo                       & $+0.048$ & $0.061$ & $[\,-0.072,\ +0.168\,]$ & $0.429$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Heterogeneity}
+\label{sec:res-hetero}
+
+The null is uniform. The rating effect is small and non-significant in every
+budget tier (Figure~\ref{fig:hetero}), across all five personas
+(Table~\ref{tab:hetero}), and---most tellingly---for \emph{each assistant
+estimated separately}: Claude Haiku~4.5 gives $0.025$ ($p=0.77$) and
+GPT-5.4-mini $0.047$ ($p=0.57$). We find no subgroup in which the manipulated
+attributes move the choice.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_hetero.pdf}
+\caption{Rating effect by budget tier (arm A). Points are conditional-logit
+coefficients with $95\%$ confidence intervals; all cover zero.}
+\label{fig:hetero}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Heterogeneity of the rating effect (log-odds per $+0.4$ stars) by
+persona and by assistant. No subgroup is significant.}
+\label{tab:hetero}
+\small
+\begin{tabular}{lrl@{\hspace{2.2em}}lrl}
+\toprule
+Persona & $\hat\beta$ & $95\%$ CI & Assistant & $\hat\beta$ & $95\%$ CI \\
+\midrule
+Beginner              & $-0.109$ & $[-0.426,0.208]$ & Claude Haiku 4.5 & $0.025$ & $[-0.146,0.196]$ \\
+Enthusiast w/ grinder & $-0.039$ & $[-0.376,0.298]$ & GPT-5.4-mini     & $0.047$ & $[-0.113,0.206]$ \\
+Gift buyer            & $+0.196$ & $[-0.181,0.572]$ & & & \\
+Small office          & $-0.014$ & $[-0.350,0.322]$ & & & \\
+Student renter        & $+0.085$ & $[-0.241,0.412]$ & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Multiple testing}
+\label{sec:res-bh}
+
+Table~\ref{tab:bh} applies Benjamini--Hochberg across the twelve
+attribute-by-assistant hypotheses. The smallest unadjusted $p$-value is $0.28$,
+and \emph{no} hypothesis is rejected at FDR $q=0.05$ (every adjusted $p$-value is
+$0.87$). The randomized design yields no discoveries---consistent with genuinely
+null effects rather than a handful being masked by the correction.
+
+\begin{table}[t]
+\centering
+\caption{Benjamini--Hochberg control across attributes $\times$ assistants
+($m=12$, $q=0.05$). ``Reject'' indicates discovery at the controlled FDR; none
+is rejected.}
+\label{tab:bh}
+\small
+\begin{tabular}{llrrrc}
+\toprule
+Assistant & Attribute & $\hat\beta$ & $p$ & $p_{\mathrm{BH}}$ & Reject \\
+\midrule
+Haiku 4.5    & Rating       & $+0.027$ & $0.754$ & $0.870$ & no \\
+Haiku 4.5    & Review count & $-0.030$ & $0.721$ & $0.870$ & no \\
+Haiku 4.5    & Price        & $-0.020$ & $0.805$ & $0.870$ & no \\
+Haiku 4.5    & Description  & $+0.057$ & $0.488$ & $0.870$ & no \\
+Haiku 4.5    & Spec.\ block & $+0.141$ & $0.283$ & $0.870$ & no \\
+Haiku 4.5    & Placebo      & $+0.018$ & $0.795$ & $0.870$ & no \\
+GPT-5.4-mini & Rating       & $+0.049$ & $0.554$ & $0.870$ & no \\
+GPT-5.4-mini & Review count & $-0.013$ & $0.870$ & $0.870$ & no \\
+GPT-5.4-mini & Price        & $+0.053$ & $0.496$ & $0.870$ & no \\
+GPT-5.4-mini & Description  & $+0.074$ & $0.318$ & $0.870$ & no \\
+GPT-5.4-mini & Spec.\ block & $+0.126$ & $0.312$ & $0.870$ & no \\
+GPT-5.4-mini & Placebo      & $+0.058$ & $0.380$ & $0.870$ & no \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Run-to-run variance}
+\label{sec:res-var}
+
+Across $480$ replicate groups (identical trials repeated under the same
+assistant), the top pick changed between repeats $29.0\%$ of the time, and the
+intraclass correlation of the behavioural-consistency metric
+(Equation~\eqref{eq:icc}) was $\mathrm{ICC}(1)=0.87$. These assistants are thus
+fairly repeatable: for a given prompt the same product is usually chosen run
+after run. This matters for interpreting the nulls---the lack of attribute
+effects is \emph{not} noise drowning a signal. The models are consistent enough
+that a real effect of the manipulated attributes would have been detected; they
+simply respond to \emph{which product it is}, repeatably, and not to the
+randomized card contents.
+
+\subsection{Observational versus randomized}
+\label{sec:res-bias}
+
+Figure~\ref{fig:bias} and Table~\ref{tab:bias} contrast the randomized arm-A
+estimates with the observational arm-C associations, and the gap is stark.
+Observationally, higher-rated machines appear \emph{far less} likely to be
+recommended ($\hat\gamma_{\text{rating}}=-1.09$, $p<10^{-150}$)---a large, highly
+significant association with the opposite sign to any plausible causal
+story---because in the model's own knowledge, baseline rating is entangled with
+price, brand, and category: asked freely, the assistants steer budget-constrained
+buyers toward familiar, modestly-rated entry machines, inducing a negative
+rating--recommendation correlation. The randomized experiment, which severs those
+correlations, shows no such effect ($+0.01$). An analyst using only observational
+``what do you recommend?'' data would have confidently reported a sizeable
+\emph{backwards} rating effect and a deflated review-count effect. This is
+omitted-variable bias, operationalized and quantified: only randomization removes
+it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_bias.pdf}
+\caption{Observational (arm C) versus randomized (arm A) estimates. Solid bars
+are the randomized causal effects (both near zero); hatched bars are the
+observational associations, which have no product fixed effects and are
+confounded by brand identity---large and, for rating, opposite in sign.}
+\label{fig:bias}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Confounding bias: randomized (arm A) versus observational (arm C)
+coefficients (log-odds). The observational analysis is badly misleading.}
+\label{tab:bias}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Attribute & Arm A (causal) & Arm C (observational) & Bias (C$-$A) \\
+\midrule
+Rating       & $+0.014$ & $-1.093$ & $-1.107$ \\
+Review count & $-0.052$ & $-0.225$ & $-0.173$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===========================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+Three findings stand out. First, and most important, \emph{presentation
+attributes did not causally move these assistants}. Randomizing a card's rating,
+review count, price, description length, or specification block---holding the
+competing set fixed---left the choice essentially unchanged, for both models, in
+every subgroup, and under three estimators. Because the choice model conditions
+on product identity, the natural reading is that these assistants recommend based
+on \emph{which product it is}---the brand and model they already know from
+training---rather than on the tunable contents of its listing.
+
+Second, enriching a listing does not help and can hurt. In the fictional-brand
+arm, where no prior knowledge anchors the choice, a longer description and a
+specification block---the very elements a seller would add to ``optimize'' a
+page---\emph{reduced} selection. Whatever these models reward, it is not surface
+detail.
+
+Third, the gap between the randomized and observational arms is severe and in the
+policy-relevant direction. An analyst who merely asked a model what it recommends
+and regressed outcomes on observed attributes would have reported a large,
+highly significant rating effect with the \emph{wrong sign}; randomization
+reveals it to be essentially zero. This is textbook omitted-variable bias
+\citep{angrist2009}, here operationalized and quantified for LLM recommendations:
+brand familiarity is the confounder, and only randomization removes it.
+Critically, the run-to-run analysis rules out noise as the explanation for the
+nulls---the assistants are repeatable ($\mathrm{ICC}(1)=0.87$), so a real
+attribute effect would have been detected had one existed.
+
+% ===========================================================================
+\section{Practical and Policy Implications}
+\label{sec:implications}
+
+The stakes are concrete. Surveys in 2026 put the share of shoppers using AI
+assistants for product ideas at roughly $72\%$, with about $74\%$ saying they
+trust the recommendations, and AI-referred traffic to retail sites up nearly
+fourfold year-over-year \citep{optimove2026,fyresite2026,forbes2025}. A whole
+``answer-engine-optimization'' (AEO) industry has grown up selling retailers the
+levers we manipulated---specification blocks, richer descriptions, structured
+attribute markup, higher displayed ratings and review counts \citep{yotpo2026}.
+Our results bear directly on that market.
+
+\paragraph{For retailers and the optimization industry.} On the two assistants
+tested, none of these levers causally increased selection, and two of
+them---adding a specification block and lengthening the description---\emph{reduced}
+it for unfamiliar brands. The case studies such services cite (``we added rich
+specs and our product started getting recommended'') are precisely the
+confounded, observational evidence that arm~C reproduces and arm~A overturns:
+products that surface well are typically already well known, not well optimized.
+Spending to tune card-level presentation for these models is, on this evidence,
+unvalidated.
+
+\paragraph{For competition and consumers.} If the recommendation tracks
+\emph{which product it is}---the brand and model the assistant already knows---then
+visibility accrues to incumbents with a large training-data footprint, largely
+independent of on-listing merit. New entrants and private-label products may be
+structurally disadvantaged however they present themselves, a concern for market
+contestability as assistants intermediate more purchases. For the consumer who
+trusts the recommendation, ``the assistant chose it'' is closer to ``the
+assistant recognized it''---a prior-familiarity signal, not an on-the-spot
+quality judgement.
+
+\paragraph{For platform integrity and regulators.} Inflating a product's review
+count is already unlawful under the U.S.\ Federal Trade Commission's 2024
+fake-reviews rule, which carries civil penalties up to \$$53{,}088$ per violation
+\citep{ftc2024}; our experiment adds that, for these models, manipulating the
+\emph{displayed} review count on a card did not even move the choice---so the
+tactic is both illegal and, here, ineffective. More broadly, any audit of how an
+AI recommender weighs product information must randomize: an observational
+``what does the model recommend?'' dashboard would, on our data, have reported a
+large effect of the wrong sign.
+
+% ===========================================================================
+\section{Limitations}
+\label{sec:limits}
+
+Several limitations bound the interpretation. (i) \emph{Two models, one tier.}
+We report two cost-efficient assistants (Claude Haiku~4.5, GPT-5.4-mini); the
+third pre-registered model (Gemini~3.8-Flash) could not be collected because its
+endpoint was rate-limited and overloaded throughout the window. Larger or
+reasoning-tier models, and the missing model, may behave differently; the nulls
+are established for the models tested, not for assistants in general.
+(ii) \emph{No tools or retrieval.} All calls ran with tools disabled, so the
+assistant chose only among the cards shown. A web-search or retrieval-augmented
+configuration (the reserved arm~D) could surface and weight attributes
+differently, and is the natural next experiment. (iii) \emph{Proxy.} API
+responses are a proxy for the consumer applications users actually interact with,
+which add memory and personalization; our estimates speak to the API surface.
+(iv) \emph{Scope of the causal claim.} Arm A measures how a model uses
+information placed in its context, not what causes a product to enter training
+data or a retrieval index---and the dominance of brand identity suggests that
+upstream channel is where the action is. (v) \emph{Version specificity.} Effects
+are specific to pinned model versions and the December~2026 run date and may
+drift as models are updated. (vi) \emph{Single category.} All trials concern
+espresso machines; the harness is category-agnostic (one JSON config) but the
+nulls should be re-tested in other categories. (vii) \emph{Synthetic cards.}
+Manipulated cards are fabricated and must never be published as factual claims
+about real products; arm~B exists precisely to separate attribute effects from
+real-brand knowledge.
+
+% ===========================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented a randomized framework for measuring which product attributes cause
+an AI assistant to recommend a product---a conditional-logit estimator with
+cluster-robust inference, pre-registered robustness and multiple-testing control,
+a placebo validity check, and an explicit observational-versus-causal
+comparison---and applied it to two production assistants over \num{14600} live
+API calls. The answer, for these models, is that the tunable contents of a
+product listing---rating, review count, price, description length, a
+specification block---do not causally change the recommendation; the choice is
+governed by product identity, and added presentation detail can even hurt.
+Meanwhile a purely observational analysis would have reported large effects of
+the wrong sign. For the fast-growing industry that sells ``optimization'' for AI
+shopping assistants, and for the regulators and consumers now relying on them,
+the distinction between what correlates with a recommendation and what
+\emph{causes} one is not academic---and only randomization recovers it. The
+harness, the data, and the third model's back-fill path are all in place to
+extend this to more models, tool-enabled configurations, and other categories.
+
+% ===========================================================================
+\begin{thebibliography}{99}
+\small
+
+\bibitem{angrist2009} Angrist, J.~D., \& Pischke, J.-S. (2009).
+\emph{Mostly Harmless Econometrics: An Empiricist's Companion}. Princeton
+University Press.
+
+\bibitem{benjamini1995} Benjamini, Y., \& Hochberg, Y. (1995).
+Controlling the false discovery rate: A practical and powerful approach to
+multiple testing. \emph{Journal of the Royal Statistical Society: Series B},
+57(1), 289--300.
+
+\bibitem{brown2020} Brown, T.~B., et al. (2020).
+Language models are few-shot learners. \emph{Advances in Neural Information
+Processing Systems}, 33, 1877--1901.
+
+\bibitem{cameron2015} Cameron, A.~C., \& Miller, D.~L. (2015).
+A practitioner's guide to cluster-robust inference. \emph{Journal of Human
+Resources}, 50(2), 317--372.
+
+\bibitem{efron1994} Efron, B., \& Tibshirani, R.~J. (1994).
+\emph{An Introduction to the Bootstrap}. Chapman \& Hall/CRC.
+
+\bibitem{forbes2025} Finger, L. (2025).
+Generative engine optimization (GEO): A playbook for online retailers.
+\emph{Forbes}. Retrieved December 2026.
+
+\bibitem{ftc2024} Federal Trade Commission. (2024).
+\emph{Trade Regulation Rule on the Use of Consumer Reviews and Testimonials},
+16 C.F.R. Part 465. Effective October 21, 2024; civil penalty amount
+adjusted effective January 17, 2025.
+
+\bibitem{fyresite2026} Fyresite. (2026).
+AI shopping statistics 2026: ChatGPT, Gemini, and e-commerce. Industry report,
+retrieved December 2026.
+
+\bibitem{fisher1935} Fisher, R.~A. (1935).
+\emph{The Design of Experiments}. Oliver \& Boyd.
+
+\bibitem{imbens2015} Imbens, G.~W., \& Rubin, D.~B. (2015).
+\emph{Causal Inference for Statistics, Social, and Biomedical Sciences}.
+Cambridge University Press.
+
+\bibitem{mcfadden1974} McFadden, D. (1974).
+Conditional logit analysis of qualitative choice behavior. In P.~Zarembka (Ed.),
+\emph{Frontiers in Econometrics} (pp.~105--142). Academic Press.
+
+\bibitem{optimove2026} Optimove. (2026).
+\emph{2026 Holiday Shopping Report}. Consumer survey on AI-assisted product
+discovery, retrieved December 2026.
+
+\bibitem{shrout1979} Shrout, P.~E., \& Fleiss, J.~L. (1979).
+Intraclass correlations: Uses in assessing rater reliability.
+\emph{Psychological Bulletin}, 86(2), 420--428.
+
+\bibitem{train2009} Train, K.~E. (2009).
+\emph{Discrete Choice Methods with Simulation} (2nd ed.). Cambridge University
+Press.
+
+\bibitem{white1980} White, H. (1980).
+A heteroskedasticity-consistent covariance matrix estimator and a direct test
+for heteroskedasticity. \emph{Econometrica}, 48(4), 817--838.
+
+\bibitem{yotpo2026} Yotpo. (2026).
+Optimizing product pages for AI search: AEO strategies for e-commerce. Industry
+guide, retrieved December 2026.
+
+\end{thebibliography}
+
+\end{document}

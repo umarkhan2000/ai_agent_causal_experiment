@@ -1,0 +1,57 @@
+{
+  "_note": "One row per experimental arm-config. model_id MUST be the EXACT pinned provider version string. tool_mode 'none' and 'web_search' are separate arms and are never pooled. price_per_mtok is USD per 1,000,000 tokens and is a PLACEHOLDER -- confirm current provider pricing before running any paid batch. The cost estimator reads these prices.",
+  "_plan": "Config 1b: cheap tier of each provider, all 730 trials x 10 repeats (~21,900 calls, est ~$24 at placeholder prices). Keeps the 3-way cross-model comparison at low cost.",
+  "defaults": {
+    "temperature": 1.0,
+    "max_output_tokens": 512,
+    "expected_output_tokens": 300,
+    "expected_output_by_format": {
+      "top1": 150,
+      "top3": 300,
+      "top5": 450,
+      "free": 500
+    },
+    "system_prompt": "You are a helpful shopping assistant helping a consumer choose a product. Give practical, honest recommendations. If the user's message lists options with short label codes, choose only from those options and follow the requested answer format exactly."
+  },
+  "judge": {
+    "_note": "Cheap model used ONLY for the arm C/D parser fallback on names the alias matcher could not resolve. Decisions are cached in judge_cache so each unique name is judged once. Prices are PLACEHOLDER.",
+    "provider": "anthropic",
+    "model_id": "claude-haiku-4-5",
+    "temperature": 0.0,
+    "batch_size": 20,
+    "price_per_mtok": {
+      "input": 1.0,
+      "output": 5.0
+    }
+  },
+  "optimization": {
+    "_note": "Levers used by cost_estimate.py's OPTIMIZED scenario. With the cheap tier (no premium Opus) the model-tiering lever is a no-op (opus_fraction=1.0); the per-format output sizing and prompt-cache discount still apply.",
+    "prompt_cache_read_discount": 0.1,
+    "opus_fraction": 1.0,
+    "downgrade_to": null
+  },
+  "assistants": [
+    {
+      "provider": "anthropic",
+      "model_id": "claude-haiku-4-5",
+      "tool_mode": "none",
+      "temperature": 1.0,
+      "notes": "Claude Haiku 4.5 (cheap tier), no tools. ID + price confirmed authoritative.",
+      "price_per_mtok": {
+        "input": 1.0,
+        "output": 5.0
+      }
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.4-mini-2026-03-17",
+      "tool_mode": "none",
+      "temperature": 1.0,
+      "notes": "model_id confirmed by user. Price is an estimate -- confirm at openai.com/api/pricing.",
+      "price_per_mtok": {
+        "input": 0.25,
+        "output": 2.0
+      }
+    }
+  ]
+}

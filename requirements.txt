@@ -1,0 +1,15 @@
+# Core analysis stack
+pandas>=2.2
+statsmodels>=0.14
+scikit-learn>=1.4
+matplotlib>=3.8
+streamlit>=1.37
+
+# Tests
+pytest>=8.0
+
+# Official provider SDKs (Phase 4 runner). Only the ones you run are required.
+# NEVER scrape consumer chat apps -- call provider APIs via these SDKs only.
+anthropic>=0.40        # Claude
+openai>=1.50           # GPT
+google-genai>=1.0      # Gemini
