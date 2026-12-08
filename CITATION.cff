@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: >-
+  What Makes an AI Assistant Recommend a Product? A Randomized
+  Experiment on Attribute Effects in LLM Shopping Recommendations
+authors:
+  - family-names: Khan
+    given-names: Umar
+type: software
+version: 1.0.0
+date-released: "2026-12-08"
+license: MIT
+repository-code: "https://github.com/umarkhan2000/ai_agent_causal_experiment"
+keywords:
+  - causal inference
+  - randomized experiment
+  - conditional logit
+  - discrete choice
+  - large language models
+  - recommender systems
+abstract: >-
+  A randomized, causal experiment measuring which product-card attributes
+  cause AI assistants to recommend a product, applied to Claude Haiku 4.5
+  and GPT-5.4-mini over 14,600 live API calls. Randomizing a card's rating,
+  review count, price, description length, or specification block has no
+  causal effect on the recommendation; the choice is governed by brand
+  identity, and a naive observational analysis is severely confounded.
