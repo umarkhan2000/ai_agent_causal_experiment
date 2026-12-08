@@ -2,6 +2,12 @@
 
 **A randomized, causal experiment on attribute effects in LLM shopping recommendations.**
 
+![License: MIT](https://img.shields.io/badge/License-MIT-informational)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![Live API calls](https://img.shields.io/badge/live%20API%20calls-14%2C600-success)
+![Models](https://img.shields.io/badge/models-Claude%20Haiku%204.5%20%7C%20GPT--5.4--mini-6E40C9)
+![Status](https://img.shields.io/badge/status-preprint-lightgrey)
+
 > **Headline finding.** Across **14,600 live API calls** to two production AI
 > assistants (Anthropic's Claude Haiku 4.5 and OpenAI's GPT‑5.4‑mini), randomly
 > changing a product's **star rating, review count, price, description length, or
@@ -65,13 +71,32 @@ Conditional‑logit coefficients (log‑odds), arm A, two assistants pooled,
 | Specification block (present) | +0.159 | 0.17 | no effect |
 | Placebo | +0.033 | 0.58 | null ✓ |
 
+<p align="center">
+  <img src="assets/effects_forest.png" width="620" alt="Forest plot of causal attribute effects (arm A): every 95% confidence interval crosses zero."><br>
+  <em>Every randomized attribute's effect is statistically indistinguishable from zero.</em>
+</p>
+
 - **Fictional brands (arm B) — "optimization" backfires.** With no known brand to
   anchor on, a longer description (*p* = 0.06) and a specification block
   (**−0.279, *p* = 0.025**) *reduce* selection.
+
+<p align="center">
+  <img src="assets/arm_a_vs_b.png" width="620" alt="Attribute effects with real (arm A) vs fictional (arm B) brands."><br>
+  <em>Real brands (arm A): all null. Fictional brands (arm B): the content-richness
+  levers turn negative.</em>
+</p>
+
 - **Observational analysis is severely confounded (arm C).** Asked freely, the
   models associate higher rating with being *far less* likely to recommend
   (**−1.09, *p* < 10⁻¹⁵⁰**) — large, significant, and the opposite sign to the
   randomized estimate (+0.01).
+
+<p align="center">
+  <img src="assets/observational_vs_causal.png" width="520" alt="Observational (arm C) vs randomized (arm A) estimates; the observational rating effect is large and wrong-signed."><br>
+  <em>What a naive "just ask the model" analysis would conclude (hatched) vs. the
+  truth from randomization (solid).</em>
+</p>
+
 - **Not a noise artifact.** Recommendations are highly repeatable across identical
   runs (**ICC(1) = 0.87**), so a real attribute effect would have been detected.
 
